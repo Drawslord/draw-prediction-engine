@@ -51,7 +51,22 @@ params = {
 }
 
 try:
+    response = requests.get(
+        url,
+        headers=headers,
+        params=params,
+        timeout=30
+    )
 
+except requests.exceptions.RequestException as error:
+    raise SystemExit(f"Network error: {error}")
+
+if response.status_code != 200:
+    raise SystemExit(
+        f"API returned {response.status_code}: {response.text}"
+    )
+
+payload = response.json()
     response = requests.get(
 
         url,
