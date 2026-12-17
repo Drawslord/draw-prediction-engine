@@ -20,19 +20,57 @@ with st.sidebar:
     st.markdown("**Data requirements**")
     st.write("Upload historical results and upcoming fixtures. The engine supports Football-Data-style CSV files.")
 
+
 st.subheader("1. Upload data")
 c1, c2 = st.columns(2)
-with c1:
-    hist_file = st.file_uploader("Historical results CSV", type=["csv"], key="hist")
-with c2:
-    fix_file = st.file_uploader("Upcoming fixtures CSV", type=["csv"], key="fix")
 
-if hist_file:
-    history_raw = pd.read_csv(hist_file)
+with c1:
+    hist_files = st.file_uploader(
+        "Historical results CSV (select multiple leagues)",
+        type=["csv"],
+        accept_multiple_files=True,
+        key="hist_multi"
+    )
+
+with c2:
+    fix_file = st.file_uploader(
+        "Upcoming fixtures CSV",
+        type=["csv"],
+        key="fix"
+    )
+
+if hist_files:
+    try:
+        history_frames = []
+        for uploaded_file in hist_files:
+            uploaded_file.seek(0)
+            history_frames.append(pd.read_csv(uploaded_file))
+
+        history_raw = pd.concat(
+            history_frames,
+            ignore_index=True,
+            sort=False
+        )
+
+        before = len(history_raw)
+        history_raw = history_raw.drop_duplicates()
+        removed = before - len(history_raw)
+
+        st.success(
+            f"Loaded {len(hist_files)} historical CSV files "
+            f"containing {len(history_raw)} matches. "
+            f"Removed {removed} exact duplicate rows."
+        )
+
+    except Exception as e:
+        st.error(f"Could not combine historical CSV files: {e}")
+        history_raw = None
+
 elif (DATA/"historical_results.csv").exists():
     history_raw = pd.read_csv(DATA/"historical_results.csv")
 else:
     history_raw = None
+
 
 if fix_file:
     fixtures = pd.read_csv(fix_file)
