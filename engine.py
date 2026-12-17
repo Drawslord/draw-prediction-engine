@@ -78,54 +78,111 @@ def _team_rates(history: pd.DataFrame, lookback: int = 30):
                            hc=home_conceded, aws=away_scored, awc=away_conceded)
     return rates, league_home, league_away
 
+
 def predict_match(history: pd.DataFrame, home: str, away: str, max_goals: int = 10):
-    """Estimate 1X2 probabilities using recency-weighted Poisson + Elo blend."""
+    """Estimate 1X2 probabilities using Poisson and Elo."""
+
     hist = normalize_result_columns(history)
+
     if len(hist) < 30:
-        raise ValueError("At least 30 historical matches are recommended; more is better.")
+        raise ValueError("At least 30 historical matches are recommended.")
+
     rates, league_home, league_away = _team_rates(hist)
     elo = _elo_ratings(hist)
-    avg = (league_home + league_away) / 2
-    hr = rates.get(home, dict(attack=avg, defense=avg, hs=league_home, hc=league_away))
-    ar = rates.get(away, dict(attack=avg, defense=avg, hs=league_away, hc=league_home))
-    # Attack/defence ratios with conservative shrinkage.
-    home_lambda = max(.15, min(4.2, league_home * (hr["hs"]/max(.15, league_home)) *
-                             (ar.get("awc", league_home)/max(.15, league_home))
-    away_lambda = max(.15, min(4.2, league_away * (ar["aws"]/max(.15, league_away)) *
-                               (hr["hc"]/max(.15, league_away))))
-    # Keep extreme estimates close to league scoring rates.
-    home_lambda = .75*home_lambda + .25*league_home
-    away_lambda = .75*away_lambda + .25*league_away
 
-    matrix = np.zeros((max_goals+1, max_goals+1))
-    for i in range(max_goals+1):
-        for j in range(max_goals+1):
-            matrix[i, j] = _poisson_pmf(i, home_lambda) * _poisson_pmf(j, away_lambda)
+    avg = (league_home + league_away) / 2
+
+    default_home = {
+        "attack": avg, "defense": avg,
+        "hs": league_home, "hc": league_away,
+        "aws": league_away, "awc": league_home
+    }
+
+    default_away = {
+        "attack": avg, "defense": avg,
+        "hs": league_away, "hc": league_home,
+        "aws": league_away, "awc": league_home
+    }
+
+    hr = rates.get(home, default_home)
+    ar = rates.get(away, default_away)
+
+    home_lambda = max(
+        0.15,
+        min(
+            4.2,
+            league_home
+            * (hr["hs"] / max(0.15, league_home))
+            * (ar["awc"] / max(0.15, league_home))
+        )
+    )
+
+    away_lambda = max(
+        0.15,
+        min(
+            4.2,
+            league_away
+            * (ar["aws"] / max(0.15, league_away))
+            * (hr["hc"] / max(0.15, league_away))
+        )
+    )
+
+    home_lambda = 0.75 * home_lambda + 0.25 * league_home
+    away_lambda = 0.75 * away_lambda + 0.25 * league_away
+
+    matrix = np.zeros((max_goals + 1, max_goals + 1))
+
+    for i in range(max_goals + 1):
+        for j in range(max_goals + 1):
+            matrix[i, j] = (
+                _poisson_pmf(i, home_lambda)
+                * _poisson_pmf(j, away_lambda)
+            )
+
     matrix /= matrix.sum()
+
     p_home = float(np.tril(matrix, -1).sum())
     p_draw = float(np.trace(matrix))
     p_away = float(np.triu(matrix, 1).sum())
 
-    # Elo win/draw/away estimate; blend lightly, then renormalize.
     rh, ra = elo[home], elo[away]
-    elo_home = 1/(1+10**((ra-(rh+55))/400))
-    # Approximate draw probability increases when teams are evenly matched.
-    elo_draw = .27 * math.exp(-abs((rh+55)-ra)/650)
-    elo_home_adj = elo_home * (1-elo_draw)
-    elo_away_adj = (1-elo_home) * (1-elo_draw)
-    # Poisson is primary; Elo is a supporting strength signal.
-    probs = np.array([p_home, p_draw, p_away])*.82 + np.array([elo_home_adj, elo_draw, elo_away_adj])*.18
-    probs = probs / probs.sum()
-    scores = sorted(
-        [(i, j, float(matrix[i,j])) for i in range(max_goals+1) for j in range(max_goals+1) if i == j],
-        key=lambda x: x[2], reverse=True
+
+    elo_home = 1 / (1 + 10 ** ((ra - (rh + 55)) / 400))
+    elo_draw = 0.27 * math.exp(-abs((rh + 55) - ra) / 650)
+
+    elo_home_adj = elo_home * (1 - elo_draw)
+    elo_away_adj = (1 - elo_home) * (1 - elo_draw)
+
+    probs = (
+        np.array([p_home, p_draw, p_away]) * 0.82
+        + np.array([elo_home_adj, elo_draw, elo_away_adj]) * 0.18
     )
+
+    probs /= probs.sum()
+
+    scores = sorted(
+        [
+            (i, j, float(matrix[i, j]))
+            for i in range(max_goals + 1)
+            for j in range(max_goals + 1)
+            if i == j
+        ],
+        key=lambda x: x[2],
+        reverse=True
+    )
+
     return {
-        "home_prob": float(probs[0]), "draw_prob": float(probs[1]), "away_prob": float(probs[2]),
-        "home_lambda": home_lambda, "away_lambda": away_lambda,
-        "top_draw_scores": scores[:3], "elo_home": rh, "elo_away": ra,
+        "home_prob": float(probs[0]),
+        "draw_prob": float(probs[1]),
+        "away_prob": float(probs[2]),
+        "home_lambda": home_lambda,
+        "away_lambda": away_lambda,
+        "top_draw_scores": scores[:3],
+        "elo_home": rh,
+        "elo_away": ra,
         "matches_used": len(hist)
     }
+
 
 def scan_fixtures(history: pd.DataFrame, fixtures: pd.DataFrame, min_draw: float = .33):
     f = fixtures.copy()
