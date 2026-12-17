@@ -90,7 +90,7 @@ def predict_match(history: pd.DataFrame, home: str, away: str, max_goals: int = 
     ar = rates.get(away, dict(attack=avg, defense=avg, hs=league_away, hc=league_home))
     # Attack/defence ratios with conservative shrinkage.
     home_lambda = max(.15, min(4.2, league_home * (hr["hs"]/max(.15, league_home)) *
-                               (ar["awc"]/max(.15, league_home))))
+                             (ar.get("awc", league_home)/max(.15, league_home))
     away_lambda = max(.15, min(4.2, league_away * (ar["aws"]/max(.15, league_away)) *
                                (hr["hc"]/max(.15, league_away))))
     # Keep extreme estimates close to league scoring rates.
