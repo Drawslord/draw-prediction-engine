@@ -1,3 +1,4 @@
+
 name: Daily Scan
 
 on:
@@ -21,13 +22,19 @@ jobs:
       - name: Install requirements
         run: pip install -r requirements.txt
 
-      - name: Fetch upcoming fixtures
-        run: python daily_scan.py
+      - name: Prepare historical database
+        run: python prepare_history.py
+
+      - name: Fetch fixtures and generate predictions
+        run: python run_daily.py
         env:
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
 
-      - name: Save fixtures
+      - name: Save prediction reports
         uses: actions/upload-artifact@v4
         with:
-          name: upcoming-fixtures
-          path: data/upcoming_fixtures.csv
+          name: daily-draw-predictions
+          path: |
+            data/upcoming_fixtures.csv
+            data/historical_results.csv
+            data/latest_draw_report.csv
