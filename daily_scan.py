@@ -64,10 +64,12 @@ try:
 
     )
 
-    response.raise_for_status()
+    if response.status_code != 200:
+    raise SystemExit(
+        f"API returned {response.status_code}: {response.text}"
+    )
 
-    payload = response.json()
-
+payload = response.json()
 except requests.exceptions.HTTPError as error:
 
     raise SystemExit(
