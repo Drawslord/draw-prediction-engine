@@ -39,14 +39,60 @@ for filename, competition in SOURCE_FILES.items():
         )
 
         clean = normalize_result_columns(raw)
+
         clean["Competition"] = competition
 
-        all_results.append(clean)
+        before = len(clean)
+
+        clean = clean.dropna(
+            subset=[
+                "Date",
+                "HomeTeam",
+                "AwayTeam",
+                "FTHG",
+                "FTAG"
+            ]
+        ).copy()
+
+        clean["FTHG"] = pd.to_numeric(
+            clean["FTHG"], errors="coerce"
+        )
+
+        clean["FTAG"] = pd.to_numeric(
+            clean["FTAG"], errors="coerce"
+        )
+
+        clean = clean.dropna(
+            subset=["FTHG", "FTAG"]
+        ).copy()
+
+        clean = clean[
+            (clean["FTHG"] >= 0)
+            & (clean["FTAG"] >= 0)
+        ].copy()
+
+        clean["FTHG"] = clean["FTHG"].astype(int)
+        clean["FTAG"] = clean["FTAG"].astype(int)
+
+        if clean.empty:
+            raise ValueError(
+                "No valid completed matches found."
+            )
 
         print(
             f"SUCCESS: {filename} | "
-            f"{competition} | {len(clean)} matches"
+            f"{competition} | "
+            f"{len(clean)} valid matches | "
+            f"{before - len(clean)} invalid rows removed"
         )
+
+        print(
+            f"DATE RANGE: "
+            f"{clean['Date'].min().date()} to "
+            f"{clean['Date'].max().date()}"
+        )
+
+        all_results.append(clean)
 
     except Exception as error:
         print(f"ERROR: {filename}: {error}")
@@ -57,10 +103,14 @@ if not all_results:
         "No historical results could be loaded."
     )
 
-history = pd.concat(all_results, ignore_index=True)
+history = pd.concat(
+    all_results,
+    ignore_index=True
+)
 
 history = history.drop_duplicates(
     subset=[
+        "Competition",
         "Date",
         "HomeTeam",
         "AwayTeam",
@@ -69,12 +119,21 @@ history = history.drop_duplicates(
     ]
 )
 
-history = history.sort_values("Date")
+history = history.sort_values(
+    ["Competition", "Date"]
+).reset_index(drop=True)
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
 
 output = DATA_DIR / "historical_results.csv"
-history.to_csv(output, index=False)
+
+history.to_csv(
+    output,
+    index=False
+)
 
 print("--------------------------------")
 print(f"TOTAL MATCHES: {len(history)}")
@@ -83,6 +142,15 @@ print(
     f"{history['Competition'].nunique()}"
 )
 print(f"MASTER DATABASE SAVED: {output}")
+
+print("--------------------------------")
+print("MATCHES PER COMPETITION:")
+
+print(
+    history.groupby("Competition")
+    .size()
+    .to_string()
+)
 
 if missing_files:
     print("MISSING FILES:", ", ".join(missing_files))
