@@ -25,6 +25,9 @@ jobs:
       - name: Prepare historical database
         run: python prepare_history.py
 
+      - name: Run historical backtest
+        run: python backtest.py
+
       - name: Fetch fixtures and generate predictions
         run: python run_daily.py
         env:
@@ -38,3 +41,5 @@ jobs:
             data/upcoming_fixtures.csv
             data/historical_results.csv
             data/latest_draw_report.csv
+            data/backtest_report.csv
+            data/backtest_summary.csv
