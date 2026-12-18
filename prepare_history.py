@@ -14,35 +14,59 @@ SOURCE_FILES = {
     "SP1.csv": "Spanish La Liga",
     "SP2.csv": "Spanish Segunda Division",
     "SC0.csv": "Scottish League",
+    "D1.csv": "German Bundesliga",
+    "I1.csv": "Italian Serie A",
+    "N1.csv": "Dutch Eredivisie",
 }
 
 all_results = []
+failed_files = []
+missing_files = []
 
 for filename, competition in SOURCE_FILES.items():
     path = ROOT / filename
 
     if not path.exists():
-        print(f"WARNING: {filename} not found. Skipping.")
+        print(f"WARNING: {filename} not found.")
+        missing_files.append(filename)
         continue
 
     try:
-        raw = pd.read_csv(path, encoding="utf-8-sig")
+        raw = pd.read_csv(
+            path,
+            encoding="utf-8-sig",
+            low_memory=False
+        )
+
         clean = normalize_result_columns(raw)
         clean["Competition"] = competition
+
         all_results.append(clean)
 
-        print(f"{filename}: {len(clean)} matches loaded.")
+        print(
+            f"SUCCESS: {filename} | "
+            f"{competition} | {len(clean)} matches"
+        )
 
     except Exception as error:
-        print(f"ERROR reading {filename}: {error}")
+        print(f"ERROR: {filename}: {error}")
+        failed_files.append(filename)
 
 if not all_results:
-    raise SystemExit("No historical results could be loaded.")
+    raise SystemExit(
+        "No historical results could be loaded."
+    )
 
 history = pd.concat(all_results, ignore_index=True)
 
 history = history.drop_duplicates(
-    subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]
+    subset=[
+        "Date",
+        "HomeTeam",
+        "AwayTeam",
+        "FTHG",
+        "FTAG"
+    ]
 )
 
 history = history.sort_values("Date")
@@ -54,5 +78,19 @@ history.to_csv(output, index=False)
 
 print("--------------------------------")
 print(f"TOTAL MATCHES: {len(history)}")
-print(f"COMPETITIONS: {history['Competition'].nunique()}")
+print(
+    f"COMPETITIONS LOADED: "
+    f"{history['Competition'].nunique()}"
+)
 print(f"MASTER DATABASE SAVED: {output}")
+
+if missing_files:
+    print("MISSING FILES:", ", ".join(missing_files))
+
+if failed_files:
+    print("FAILED FILES:", ", ".join(failed_files))
+
+if missing_files or failed_files:
+    print("WARNING: DATABASE IS INCOMPLETE.")
+else:
+    print("SUCCESS: ALL NINE SOURCE FILES PROCESSED.")
