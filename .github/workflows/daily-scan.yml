@@ -42,9 +42,28 @@ jobs:
           print("ROWS:", len(df))
           print("COLUMNS:", list(df.columns))
 
-          df["Date"] = pd.to_datetime(
-              df["Date"], dayfirst=True, errors="coerce", utc=True
+          if "Date" not in df.columns:
+              raise SystemExit("ERROR: Date column is missing.")
+
+          raw_dates = df["Date"].astype(str).str.strip()
+
+          dates = pd.to_datetime(
+              raw_dates,
+              format="ISO8601",
+              errors="coerce",
+              utc=True
           )
+
+          invalid = dates.isna()
+
+          if invalid.any():
+              print("INVALID DATE RECORDS:")
+              print(df.loc[invalid].head(20).to_string(index=False))
+              raise SystemExit(
+                  f"ERROR: {invalid.sum()} dates could not be parsed."
+              )
+
+          df["Date"] = dates
 
           print("EARLIEST DATE:", df["Date"].min())
           print("LATEST DATE:", df["Date"].max())
@@ -54,9 +73,19 @@ jobs:
                   f"ERROR: Expected 3546 rows but found {len(df)}."
               )
 
-          if df["Date"].max() > pd.Timestamp("2026-05-31", tz="UTC"):
+          cutoff = pd.Timestamp("2026-05-31 23:59:59", tz="UTC")
+          future = df["Date"] > cutoff
+
+          if future.any():
+              print("UNEXPECTED FUTURE-DATED RECORDS:")
+              columns = [
+                  col for col in
+                  ["Date", "Competition", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]
+                  if col in df.columns
+              ]
+              print(df.loc[future, columns].to_string(index=False))
               raise SystemExit(
-                  "ERROR: Future dates found in historical database."
+                  "ERROR: Historical database contains dates after 31 May 2026."
               )
 
           print("SUCCESS: Historical database verified.")
@@ -73,18 +102,35 @@ jobs:
           path = "data/historical_results.csv"
           df = pd.read_csv(path, low_memory=False)
 
-          df["Date"] = pd.to_datetime(
-              df["Date"], dayfirst=True, errors="coerce", utc=True
+          raw_dates = df["Date"].astype(str).str.strip()
+
+          dates = pd.to_datetime(
+              raw_dates,
+              format="ISO8601",
+              errors="coerce",
+              utc=True
           )
 
           print("DATABASE CHECK AFTER BACKTEST")
           print("ROWS:", len(df))
-          print("LATEST DATE:", df["Date"].max())
+
+          if dates.isna().any():
+              raise SystemExit("ERROR: Invalid dates found after backtest.")
+
+          print("EARLIEST DATE:", dates.min())
+          print("LATEST DATE:", dates.max())
 
           if len(df) != 3546:
               raise SystemExit("ERROR: Database row count changed.")
 
-          print("SUCCESS: Database unchanged after backtest.")
+          cutoff = pd.Timestamp("2026-05-31 23:59:59", tz="UTC")
+
+          if (dates > cutoff).any():
+              raise SystemExit(
+                  "ERROR: Future dates found after backtest."
+              )
+
+          print("SUCCESS: Database unchanged and date range verified.")
           PY
 
       - name: Fetch fixtures and generate predictions
