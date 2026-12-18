@@ -25,8 +25,67 @@ jobs:
       - name: Prepare historical database
         run: python prepare_history.py
 
+      - name: Verify historical database before backtest
+        run: |
+          python - <<'PY'
+          import pandas as pd
+          from pathlib import Path
+
+          path = Path("data/historical_results.csv")
+
+          if not path.exists():
+              raise SystemExit("ERROR: Historical database missing.")
+
+          df = pd.read_csv(path, low_memory=False)
+
+          print("DATABASE CHECK BEFORE BACKTEST")
+          print("ROWS:", len(df))
+          print("COLUMNS:", list(df.columns))
+
+          df["Date"] = pd.to_datetime(
+              df["Date"], dayfirst=True, errors="coerce", utc=True
+          )
+
+          print("EARLIEST DATE:", df["Date"].min())
+          print("LATEST DATE:", df["Date"].max())
+
+          if len(df) != 3546:
+              raise SystemExit(
+                  f"ERROR: Expected 3546 rows but found {len(df)}."
+              )
+
+          if df["Date"].max() > pd.Timestamp("2026-05-31", tz="UTC"):
+              raise SystemExit(
+                  "ERROR: Future dates found in historical database."
+              )
+
+          print("SUCCESS: Historical database verified.")
+          PY
+
       - name: Run historical backtest
         run: python backtest.py
+
+      - name: Verify historical database after backtest
+        run: |
+          python - <<'PY'
+          import pandas as pd
+
+          path = "data/historical_results.csv"
+          df = pd.read_csv(path, low_memory=False)
+
+          df["Date"] = pd.to_datetime(
+              df["Date"], dayfirst=True, errors="coerce", utc=True
+          )
+
+          print("DATABASE CHECK AFTER BACKTEST")
+          print("ROWS:", len(df))
+          print("LATEST DATE:", df["Date"].max())
+
+          if len(df) != 3546:
+              raise SystemExit("ERROR: Database row count changed.")
+
+          print("SUCCESS: Database unchanged after backtest.")
+          PY
 
       - name: Fetch fixtures and generate predictions
         run: python run_daily.py
