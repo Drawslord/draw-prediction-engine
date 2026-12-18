@@ -10,16 +10,37 @@ import numpy as np
 import pandas as pd
 
 
+# ============================================================
+# MODEL SETTINGS
+# ============================================================
+
 REQUIRED_HISTORY = {
     "Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"
 }
 
 HALF_LIFE_DAYS = 365
+RECENT_MATCHES = 8
+RECENT_HALF_LIFE_DAYS = 45
+
 PRIOR_MATCHES = 8
+RECENT_PRIOR_MATCHES = 4
+
 MIN_TEAM_MATCHES = 5
 MIN_COMPETITION_MATCHES = 60
+
 DIXON_COLES_RHO = -0.08
 
+# Blend between venue-specific performance and recent form.
+VENUE_WEIGHT = 0.65
+RECENT_WEIGHT = 0.35
+
+MIN_LAMBDA = 0.15
+MAX_LAMBDA = 4.2
+
+
+# ============================================================
+# TEAM NAME ALIASES
+# ============================================================
 
 TEAM_ALIAS_GROUPS = [
     ["Bayern Munich", "FC Bayern München", "FC Bayern Munich"],
@@ -54,6 +75,10 @@ TEAM_ALIAS_GROUPS = [
 ]
 
 
+# ============================================================
+# COMPETITION NAME ALIASES
+# ============================================================
+
 COMPETITION_ALIAS_GROUPS = [
     ["English Premier League", "Premier League"],
     ["English Championship", "Championship"],
@@ -67,12 +92,16 @@ COMPETITION_ALIAS_GROUPS = [
 ]
 
 
+# ============================================================
+# NAME NORMALISATION
+# ============================================================
+
 def _clean_name(value):
-    """Normalize club and competition names."""
     value = unicodedata.normalize("NFKD", str(value))
     value = "".join(
         c for c in value if not unicodedata.combining(c)
     )
+
     value = value.lower().strip()
     value = re.sub(r"[^a-z0-9 ]", " ", value)
     value = re.sub(r"\s+", " ", value)
@@ -81,16 +110,13 @@ def _clean_name(value):
         "fc", "cf", "afc", "sc", "ac", "club"
     }
 
-    words = [
+    return " ".join(
         word for word in value.split()
         if word not in removable
-    ]
-
-    return " ".join(words)
+    )
 
 
 def _competition_key(value):
-    """Match alternative names for supported competitions."""
     target = _clean_name(value)
 
     for group in COMPETITION_ALIAS_GROUPS:
@@ -103,7 +129,6 @@ def _competition_key(value):
 
 
 def _alias_group_map():
-    """Create normalized alternative-name lookup."""
     result = {}
 
     for group in TEAM_ALIAS_GROUPS:
@@ -116,7 +141,6 @@ def _alias_group_map():
 
 
 def _resolve_team(name, known_names):
-    """Resolve exact, alternative and cautious fuzzy club names."""
     target = _clean_name(name)
 
     normalized = {}
@@ -132,6 +156,7 @@ def _resolve_team(name, known_names):
     if target in normalized:
         if len(normalized[target]) == 1:
             return normalized[target][0], "Exact"
+
         return None, "Ambiguous"
 
     alias_candidates = []
@@ -150,11 +175,6 @@ def _resolve_team(name, known_names):
     if len(alias_candidates) > 1:
         return None, "Ambiguous"
 
-    target_variants = [
-        target,
-        target_key
-    ]
-
     candidates = []
 
     for key, originals in normalized.items():
@@ -163,10 +183,9 @@ def _resolve_team(name, known_names):
 
         known_key = aliases.get(key, key)
 
-        score = max(
-            SequenceMatcher(None, variant, known_key).ratio()
-            for variant in target_variants
-        )
+        score = SequenceMatcher(
+            None, target_key, known_key
+        ).ratio()
 
         candidates.append((score, originals[0]))
 
@@ -176,18 +195,25 @@ def _resolve_team(name, known_names):
         return None, "Unknown"
 
     best_score, best_name = candidates[0]
+
     second_score = (
         candidates[1][0] if len(candidates) > 1 else 0
     )
 
-    if best_score >= 0.90 and best_score - second_score >= 0.05:
+    if (
+        best_score >= 0.90
+        and best_score - second_score >= 0.05
+    ):
         return best_name, "Fuzzy"
 
     return None, "Unknown"
 
 
+# ============================================================
+# HISTORICAL DATA NORMALISATION
+# ============================================================
+
 def normalize_result_columns(df):
-    """Accept Football-Data.co.uk and normalized result columns."""
     d = df.copy()
 
     aliases = {
@@ -199,7 +225,7 @@ def normalize_result_columns(df):
         "homegoals": "FTHG",
         "awaygoals": "FTAG",
         "competition": "Competition",
-        "league": "Competition"
+        "league": "Competition",
     }
 
     rename = {}
@@ -225,21 +251,37 @@ def normalize_result_columns(df):
         d["Competition"] = "Unknown"
 
     d["Date"] = pd.to_datetime(
-        d["Date"], dayfirst=True, errors="coerce", utc=True
+        d["Date"],
+        dayfirst=True,
+        errors="coerce",
+        utc=True
     )
 
-    d["FTHG"] = pd.to_numeric(d["FTHG"], errors="coerce")
-    d["FTAG"] = pd.to_numeric(d["FTAG"], errors="coerce")
+    d["FTHG"] = pd.to_numeric(
+        d["FTHG"], errors="coerce"
+    )
 
-    d["HomeTeam"] = d["HomeTeam"].astype(str).str.strip()
-    d["AwayTeam"] = d["AwayTeam"].astype(str).str.strip()
+    d["FTAG"] = pd.to_numeric(
+        d["FTAG"], errors="coerce"
+    )
+
+    d["HomeTeam"] = (
+        d["HomeTeam"].fillna("").astype(str).str.strip()
+    )
+
+    d["AwayTeam"] = (
+        d["AwayTeam"].fillna("").astype(str).str.strip()
+    )
 
     d["Competition"] = (
-        d["Competition"].fillna("Unknown").astype(str).str.strip()
+        d["Competition"]
+        .fillna("Unknown")
+        .astype(str)
+        .str.strip()
     )
 
     d = d.dropna(
-        subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]
+        subset=["Date", "FTHG", "FTAG"]
     )
 
     d = d[
@@ -247,21 +289,48 @@ def normalize_result_columns(df):
         & (d["FTAG"] >= 0)
         & (d["HomeTeam"] != "")
         & (d["AwayTeam"] != "")
+        & (~d["HomeTeam"].str.lower().isin(["nan", "none"]))
+        & (~d["AwayTeam"].str.lower().isin(["nan", "none"]))
     ]
 
     d["FTHG"] = d["FTHG"].astype(int)
     d["FTAG"] = d["FTAG"].astype(int)
 
-    return d.sort_values("Date").reset_index(drop=True)
+    d.loc[
+        d["Competition"] == "", "Competition"
+    ] = "Unknown"
 
+    return d.sort_values(
+        "Date"
+    ).reset_index(drop=True)
+
+
+# ============================================================
+# POISSON AND WEIGHTED AVERAGES
+# ============================================================
 
 def _poisson_pmf(k, lam):
-    return math.exp(-lam) * (lam ** k) / math.factorial(k)
+    if lam <= 0:
+        return 0.0
+
+    return (
+        math.exp(-lam)
+        * (lam ** k)
+        / math.factorial(k)
+    )
 
 
-def _weighted_average(values, weights, prior_value, prior_weight):
+def _weighted_average(
+    values,
+    weights,
+    prior_value,
+    prior_weight
+):
     values = np.asarray(values, dtype=float)
     weights = np.asarray(weights, dtype=float)
+
+    if len(values) == 0:
+        return float(prior_value)
 
     denominator = weights.sum() + prior_weight
 
@@ -269,18 +338,25 @@ def _weighted_average(values, weights, prior_value, prior_weight):
         return float(prior_value)
 
     return float(
-        (np.sum(values * weights) + prior_value * prior_weight)
-        / denominator
+        (
+            np.sum(values * weights)
+            + prior_value * prior_weight
+        ) / denominator
     )
 
 
+# ============================================================
+# DATE CUTOFF AND HISTORY PREPARATION
+# ============================================================
+
 def _prepare_history(history, as_of=None):
-    """Prepare historical results and enforce a valid date cutoff."""
     h = normalize_result_columns(history)
 
     if as_of is not None:
         cutoff = pd.to_datetime(
-            as_of, utc=True, errors="coerce"
+            as_of,
+            utc=True,
+            errors="coerce"
         )
 
         if pd.isna(cutoff):
@@ -288,6 +364,7 @@ def _prepare_history(history, as_of=None):
                 f"Invalid fixture date supplied: {as_of}"
             )
 
+        # Strictly exclude matches on or after fixture date.
         h = h[h["Date"] < cutoff]
 
     if h.empty:
@@ -298,26 +375,48 @@ def _prepare_history(history, as_of=None):
     return h.copy()
 
 
+# ============================================================
+# TEAM PROFILES AND RECENT FORM
+# ============================================================
+
 def _build_profiles(history, as_of=None):
-    """Calculate weighted home and away team performance."""
     h = _prepare_history(history, as_of)
 
     latest_date = h["Date"].max()
+
     age_days = (
         latest_date - h["Date"]
     ).dt.total_seconds() / 86400
 
     h["_weight"] = np.power(
-        0.5, age_days / HALF_LIFE_DAYS
+        0.5,
+        age_days / HALF_LIFE_DAYS
     )
 
-    league_home = max(0.15, _weighted_average(
-        h["FTHG"], h["_weight"], 1.35, 0
-    ))
+    league_home = max(
+        0.15,
+        _weighted_average(
+            h["FTHG"],
+            h["_weight"],
+            1.35,
+            0
+        )
+    )
 
-    league_away = max(0.15, _weighted_average(
-        h["FTAG"], h["_weight"], 1.10, 0
-    ))
+    league_away = max(
+        0.15,
+        _weighted_average(
+            h["FTAG"],
+            h["_weight"],
+            1.10,
+            0
+        )
+    )
+
+    league_average_team = max(
+        0.15,
+        (league_home + league_away) / 2
+    )
 
     teams = sorted(
         set(h["HomeTeam"]).union(set(h["AwayTeam"]))
@@ -326,57 +425,140 @@ def _build_profiles(history, as_of=None):
     profiles = {}
 
     for team in teams:
-        home = h[h["HomeTeam"] == team]
-        away = h[h["AwayTeam"] == team]
+        home = h[h["HomeTeam"] == team].copy()
+        away = h[h["AwayTeam"] == team].copy()
 
+        # Venue-specific performance.
         home_attack = _weighted_average(
-            home["FTHG"], home["_weight"],
-            league_home, PRIOR_MATCHES
+            home["FTHG"],
+            home["_weight"],
+            league_home,
+            PRIOR_MATCHES
         )
 
         home_defence = _weighted_average(
-            home["FTAG"], home["_weight"],
-            league_away, PRIOR_MATCHES
+            home["FTAG"],
+            home["_weight"],
+            league_away,
+            PRIOR_MATCHES
         )
 
         away_attack = _weighted_average(
-            away["FTAG"], away["_weight"],
-            league_away, PRIOR_MATCHES
+            away["FTAG"],
+            away["_weight"],
+            league_away,
+            PRIOR_MATCHES
         )
 
         away_defence = _weighted_average(
-            away["FTHG"], away["_weight"],
-            league_home, PRIOR_MATCHES
+            away["FTHG"],
+            away["_weight"],
+            league_home,
+            PRIOR_MATCHES
         )
+
+        # Recent form across both home and away matches.
+        team_matches = pd.concat(
+            [
+                home.assign(
+                    GoalsFor=home["FTHG"],
+                    GoalsAgainst=home["FTAG"]
+                ),
+                away.assign(
+                    GoalsFor=away["FTAG"],
+                    GoalsAgainst=away["FTHG"]
+                )
+            ],
+            ignore_index=True
+        )
+
+        team_matches = team_matches.sort_values(
+            "Date"
+        ).tail(RECENT_MATCHES).copy()
+
+        if not team_matches.empty:
+            recent_latest = team_matches["Date"].max()
+
+            recent_age = (
+                recent_latest - team_matches["Date"]
+            ).dt.total_seconds() / 86400
+
+            recent_weights = np.power(
+                0.5,
+                recent_age / RECENT_HALF_LIFE_DAYS
+            )
+
+            recent_scored = _weighted_average(
+                team_matches["GoalsFor"],
+                recent_weights,
+                league_average_team,
+                RECENT_PRIOR_MATCHES
+            )
+
+            recent_conceded = _weighted_average(
+                team_matches["GoalsAgainst"],
+                recent_weights,
+                league_average_team,
+                RECENT_PRIOR_MATCHES
+            )
+
+        else:
+            recent_scored = league_average_team
+            recent_conceded = league_average_team
 
         profiles[team] = {
             "home_attack": home_attack,
             "home_defence": home_defence,
             "away_attack": away_attack,
             "away_defence": away_defence,
+            "recent_scored": recent_scored,
+            "recent_conceded": recent_conceded,
             "home_matches": len(home),
             "away_matches": len(away),
             "total_matches": len(home) + len(away)
         }
 
-    return profiles, league_home, league_away, h
+    return (
+        profiles,
+        league_home,
+        league_away,
+        league_average_team,
+        h
+    )
 
 
-def _match_rates(home_lambda, away_lambda, max_goals=10):
-    """Build a score matrix with a low-score Dixon-Coles adjustment."""
-    matrix = np.zeros((max_goals + 1, max_goals + 1))
+# ============================================================
+# DIXON-COLES SCORE PROBABILITY MATRIX
+# ============================================================
+
+def _match_rates(
+    home_lambda,
+    away_lambda,
+    max_goals=10
+):
+    if not isinstance(max_goals, int) or max_goals < 3:
+        raise ValueError(
+            "max_goals must be an integer of at least 3."
+        )
+
+    matrix = np.zeros(
+        (max_goals + 1, max_goals + 1)
+    )
+
+    rho = DIXON_COLES_RHO
 
     for home_goals in range(max_goals + 1):
         for away_goals in range(max_goals + 1):
+
             probability = (
                 _poisson_pmf(home_goals, home_lambda)
                 * _poisson_pmf(away_goals, away_lambda)
             )
 
-            rho = DIXON_COLES_RHO
-
             if home_goals == 0 and away_goals == 0:
-                tau = 1 - home_lambda * away_lambda * rho
+                tau = (
+                    1 - home_lambda * away_lambda * rho
+                )
 
             elif home_goals == 0 and away_goals == 1:
                 tau = 1 + home_lambda * rho
@@ -394,10 +576,46 @@ def _match_rates(home_lambda, away_lambda, max_goals=10):
                 probability * max(0.01, tau)
             )
 
-    matrix /= matrix.sum()
+    total = matrix.sum()
+
+    if total <= 0:
+        raise ValueError(
+            "Unable to calculate score probabilities."
+        )
+
+    matrix /= total
 
     return matrix
 
+
+# ============================================================
+# ERROR RESPONSE
+# ============================================================
+
+def _unavailable_prediction(
+    message,
+    matches_used=0,
+    competition_used="UNAVAILABLE"
+):
+    return {
+        "home_prob": None,
+        "draw_prob": None,
+        "away_prob": None,
+        "home_lambda": None,
+        "away_lambda": None,
+        "top_draw_scores": [],
+        "matches_used": matches_used,
+        "home_matches": 0,
+        "away_matches": 0,
+        "team_match_status": message,
+        "competition_used": competition_used,
+        "selection": "DATA CHECK REQUIRED"
+    }
+
+
+# ============================================================
+# MAIN MATCH PREDICTION
+# ============================================================
 
 def predict_match(
     history,
@@ -407,112 +625,192 @@ def predict_match(
     competition=None,
     as_of=None
 ):
-    """Predict a match using team-specific weighted goal rates."""
     h = _prepare_history(history, as_of)
 
     selected_history = h
     competition_used = "All available competitions"
 
-    if competition and "Competition" in h.columns:
+    # Keep competitions separate whenever a competition is supplied.
+    if (
+        competition is not None
+        and str(competition).strip()
+        and str(competition).strip().lower() != "nan"
+    ):
         comp_key = _competition_key(competition)
 
         comp_rows = h[
-            h["Competition"].apply(_competition_key) == comp_key
+            h["Competition"].apply(
+                _competition_key
+            ) == comp_key
         ]
 
         if len(comp_rows) < MIN_COMPETITION_MATCHES:
-            return {
-                "home_prob": None,
-                "draw_prob": None,
-                "away_prob": None,
-                "home_lambda": None,
-                "away_lambda": None,
-                "top_draw_scores": [],
-                "matches_used": len(comp_rows),
-                "home_matches": 0,
-                "away_matches": 0,
-                "team_match_status": (
+            return _unavailable_prediction(
+                (
                     "Insufficient historical data for competition: "
                     + str(competition)
                 ),
-                "competition_used": (
-                    "COMPETITION HISTORY UNAVAILABLE"
-                ),
-                "selection": "DATA CHECK REQUIRED"
-            }
+                matches_used=len(comp_rows),
+                competition_used="COMPETITION HISTORY UNAVAILABLE"
+            )
 
         selected_history = comp_rows
         competition_used = str(competition)
 
-    profiles, league_home, league_away, used_history = (
-        _build_profiles(selected_history, as_of)
-    )
+    (
+        profiles,
+        league_home,
+        league_away,
+        league_average_team,
+        used_history
+    ) = _build_profiles(selected_history, as_of)
 
     known_names = list(profiles.keys())
 
     matched_home, home_match_type = _resolve_team(
-        home, known_names
+        home,
+        known_names
     )
 
     matched_away, away_match_type = _resolve_team(
-        away, known_names
+        away,
+        known_names
     )
 
     if matched_home is None or matched_away is None:
         missing = []
 
         if matched_home is None:
-            missing.append(f"Home team not matched: {home}")
+            missing.append(
+                f"Home team not matched: {home}"
+            )
 
         if matched_away is None:
-            missing.append(f"Away team not matched: {away}")
+            missing.append(
+                f"Away team not matched: {away}"
+            )
 
-        return {
-            "home_prob": None,
-            "draw_prob": None,
-            "away_prob": None,
-            "home_lambda": None,
-            "away_lambda": None,
-            "top_draw_scores": [],
-            "matches_used": len(used_history),
-            "home_matches": (
-                0 if matched_home is None
-                else profiles[matched_home]["total_matches"]
-            ),
-            "away_matches": (
-                0 if matched_away is None
-                else profiles[matched_away]["total_matches"]
-            ),
-            "team_match_status": "; ".join(missing),
-            "competition_used": competition_used,
-            "selection": "DATA CHECK REQUIRED"
-        }
+        result = _unavailable_prediction(
+            "; ".join(missing),
+            matches_used=len(used_history),
+            competition_used=competition_used
+        )
+
+        if matched_home is not None:
+            result["home_matches"] = (
+                profiles[matched_home]["total_matches"]
+            )
+
+        if matched_away is not None:
+            result["away_matches"] = (
+                profiles[matched_away]["total_matches"]
+            )
+
+        return result
 
     hr = profiles[matched_home]
     ar = profiles[matched_away]
 
+    # --------------------------------------------------------
+    # Home expected goals:
+    # venue performance + recent attacking/defensive form.
+    # --------------------------------------------------------
+
+    home_attack_factor = (
+        max(0.05, hr["home_attack"] / league_home)
+        ** VENUE_WEIGHT
+    ) * (
+        max(
+            0.05,
+            hr["recent_scored"] / league_average_team
+        ) ** RECENT_WEIGHT
+    )
+
+    away_defence_factor = (
+        max(0.05, ar["away_defence"] / league_home)
+        ** VENUE_WEIGHT
+    ) * (
+        max(
+            0.05,
+            ar["recent_conceded"] / league_average_team
+        ) ** RECENT_WEIGHT
+    )
+
     home_lambda = (
         league_home
-        * (hr["home_attack"] / league_home)
-        * (ar["away_defence"] / league_home)
+        * home_attack_factor
+        * away_defence_factor
+    )
+
+    # --------------------------------------------------------
+    # Away expected goals.
+    # --------------------------------------------------------
+
+    away_attack_factor = (
+        max(0.05, ar["away_attack"] / league_away)
+        ** VENUE_WEIGHT
+    ) * (
+        max(
+            0.05,
+            ar["recent_scored"] / league_average_team
+        ) ** RECENT_WEIGHT
+    )
+
+    home_defence_factor = (
+        max(0.05, hr["home_defence"] / league_away)
+        ** VENUE_WEIGHT
+    ) * (
+        max(
+            0.05,
+            hr["recent_conceded"] / league_average_team
+        ) ** RECENT_WEIGHT
     )
 
     away_lambda = (
         league_away
-        * (ar["away_attack"] / league_away)
-        * (hr["home_defence"] / league_away)
+        * away_attack_factor
+        * home_defence_factor
     )
 
-    home_lambda = float(np.clip(home_lambda, 0.15, 4.2))
-    away_lambda = float(np.clip(away_lambda, 0.15, 4.2))
+    home_lambda = float(
+        np.clip(home_lambda, MIN_LAMBDA, MAX_LAMBDA)
+    )
+
+    away_lambda = float(
+        np.clip(away_lambda, MIN_LAMBDA, MAX_LAMBDA)
+    )
 
     matrix = _match_rates(
-        home_lambda, away_lambda, max_goals
+        home_lambda,
+        away_lambda,
+        max_goals
     )
 
-    p_home = float(np.tril(matrix, -1).sum())
-    p_draw = float(np.trace(matrix))
-    p_away = float(np.triu(matrix, 1).sum())
+    p_home = float(
+        np.tril(matrix, -1).sum()
+    )
+
+    p_draw = float(
+        np.trace(matrix)
+    )
+
+    p_away = float(
+        np.triu(matrix, 1).sum()
+    )
+
+    # Check that probabilities add to 100%.
+    probability_total = p_home + p_draw + p_away
+
+    if probability_total <= 0:
+        return _unavailable_prediction(
+            "Invalid probability calculation.",
+            matches_used=len(used_history),
+            competition_used=competition_used
+        )
+
+    p_home /= probability_total
+    p_draw /= probability_total
+    p_away /= probability_total
 
     score_probs = sorted(
         [
@@ -531,7 +829,8 @@ def predict_match(
     )
 
     status = (
-        f"Home: {home_match_type}; Away: {away_match_type}"
+        f"Home: {home_match_type}; "
+        f"Away: {away_match_type}"
     )
 
     if not enough_data:
@@ -551,16 +850,27 @@ def predict_match(
         "competition_used": competition_used,
         "selection": (
             "MODEL ESTIMATE"
-            if enough_data else "LIMITED DATA"
+            if enough_data
+            else "LIMITED DATA"
         )
     }
 
 
-def scan_fixtures(history, fixtures, min_draw=0.33):
-    """Generate fixture predictions and flag data-quality problems."""
+# ============================================================
+# FIXTURE SCANNING
+# ============================================================
+
+def scan_fixtures(
+    history,
+    fixtures,
+    min_draw=0.33
+):
     f = fixtures.copy()
 
-    required = {"HomeTeam", "AwayTeam"}
+    required = {
+        "HomeTeam",
+        "AwayTeam"
+    }
 
     if not required.issubset(f.columns):
         raise ValueError(
@@ -574,20 +884,39 @@ def scan_fixtures(history, fixtures, min_draw=0.33):
         away = str(row.AwayTeam).strip()
 
         date = getattr(row, "Date", None)
-        competition = getattr(row, "Competition", None)
-
-        pred = predict_match(
-            history,
-            home,
-            away,
-            competition=competition,
-            as_of=date
+        competition = getattr(
+            row, "Competition", None
         )
+
+        # Do not make dated fixture predictions without a valid date.
+        fixture_date = pd.to_datetime(
+            date,
+            utc=True,
+            errors="coerce"
+        )
+
+        if pd.isna(fixture_date):
+            pred = _unavailable_prediction(
+                "Missing or invalid fixture date."
+            )
+
+        else:
+            pred = predict_match(
+                history,
+                home,
+                away,
+                competition=competition,
+                as_of=fixture_date
+            )
 
         if pred["draw_prob"] is None:
             rows.append({
                 "Date": date,
-                "Competition": competition or "Unknown",
+                "Competition": (
+                    competition
+                    if competition is not None
+                    else "Unknown"
+                ),
                 "HomeTeam": home,
                 "AwayTeam": away,
                 "HomeWin%": None,
@@ -606,18 +935,28 @@ def scan_fixtures(history, fixtures, min_draw=0.33):
 
         rows.append({
             "Date": date,
-            "Competition": competition or "Unknown",
+            "Competition": (
+                competition
+                if competition is not None
+                else "Unknown"
+            ),
             "HomeTeam": home,
             "AwayTeam": away,
-            "HomeWin%": round(pred["home_prob"] * 100, 1),
-            "Draw%": round(pred["draw_prob"] * 100, 1),
-            "AwayWin%": round(pred["away_prob"] * 100, 1),
+            "HomeWin%": round(
+                pred["home_prob"] * 100, 1
+            ),
+            "Draw%": round(
+                pred["draw_prob"] * 100, 1
+            ),
+            "AwayWin%": round(
+                pred["away_prob"] * 100, 1
+            ),
             "ExpectedGoals": (
                 f'{pred["home_lambda"]:.2f} - '
                 f'{pred["away_lambda"]:.2f}'
             ),
             "TopDrawScores": ", ".join(
-                f"{a}-{b} ({p*100:.1f}%)"
+                f"{a}-{b} ({p * 100:.1f}%)"
                 for a, b, p in pred["top_draw_scores"]
             ),
             "MatchesUsed": pred["matches_used"],
@@ -626,8 +965,10 @@ def scan_fixtures(history, fixtures, min_draw=0.33):
             "TeamMatchStatus": pred["team_match_status"],
             "Selection": (
                 "DRAW WATCHLIST"
-                if pred["draw_prob"] >= min_draw
-                and pred["selection"] == "MODEL ESTIMATE"
+                if (
+                    pred["draw_prob"] >= min_draw
+                    and pred["selection"] == "MODEL ESTIMATE"
+                )
                 else pred["selection"]
             )
         })
@@ -639,6 +980,6 @@ def scan_fixtures(history, fixtures, min_draw=0.33):
             ["Draw%", "Date"],
             ascending=[False, True],
             na_position="last"
-        )
+        ).reset_index(drop=True)
 
     return out
