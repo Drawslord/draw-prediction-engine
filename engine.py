@@ -164,7 +164,6 @@ def _resolve_team(name, known_names):
     return None, "Unknown"
 
 
-
 def normalize_result_columns(df):
     """Accept Football-Data.co.uk and normalized result columns."""
     d = df.copy()
