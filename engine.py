@@ -275,16 +275,25 @@ def _weighted_average(values, weights, prior_value, prior_weight):
 
 
 def _prepare_history(history, as_of=None):
+    """Prepare historical results and enforce a valid date cutoff."""
     h = normalize_result_columns(history)
 
     if as_of is not None:
-        cutoff = pd.to_datetime(as_of, utc=True, errors="coerce")
+        cutoff = pd.to_datetime(
+            as_of, utc=True, errors="coerce"
+        )
 
-        if pd.notna(cutoff):
-            h = h[h["Date"] < cutoff]
+        if pd.isna(cutoff):
+            raise ValueError(
+                f"Invalid fixture date supplied: {as_of}"
+            )
+
+        h = h[h["Date"] < cutoff]
 
     if h.empty:
-        raise ValueError("No historical matches before this fixture date.")
+        raise ValueError(
+            "No historical matches before this fixture date."
+        )
 
     return h.copy()
 
