@@ -21,11 +21,45 @@ MIN_TEAM_MATCHES = 5
 MIN_COMPETITION_MATCHES = 60
 DIXON_COLES_RHO = -0.08
 
+TEAM_ALIAS_GROUPS = [
+    ["Bayern Munich", "FC Bayern München", "FC Bayern Munich"],
+    ["Werder Bremen", "SV Werder Bremen"],
+    ["Inter Milan", "FC Internazionale Milano", "Internazionale"],
+    ["AC Milan", "Milan"],
+    ["Lazio", "SS Lazio"],
+    ["Roma", "AS Roma"],
+    ["Napoli", "SSC Napoli"],
+    ["Juventus", "Juventus FC"],
+    ["Manchester United", "Manchester United FC"],
+    ["Manchester City", "Manchester City FC"],
+    ["Newcastle United", "Newcastle United FC"],
+    ["Tottenham", "Tottenham Hotspur", "Tottenham Hotspur FC"],
+    ["West Brom", "West Bromwich Albion", "West Bromwich Albion FC"],
+    ["Brighton", "Brighton & Hove Albion", "Brighton & Hove Albion FC"],
+    ["Nottingham Forest", "Nottingham Forest FC"],
+    ["Wolves", "Wolverhampton Wanderers", "Wolverhampton Wanderers FC"],
+    ["Leeds", "Leeds United", "Leeds United FC"],
+    ["Bournemouth", "AFC Bournemouth"],
+    ["Sheffield United", "Sheffield United FC"],
+    ["Cardiff", "Cardiff City", "Cardiff City FC"],
+    ["QPR", "Queens Park Rangers", "Queens Park Rangers FC"],
+    ["Ajax", "AFC Ajax"],
+    ["AZ", "AZ Alkmaar"],
+    ["PSV", "PSV Eindhoven"],
+    ["Feyenoord", "Feyenoord Rotterdam"],
+    ["Twente", "FC Twente", "FC Twente '65"],
+    ["Atletico Madrid", "Club Atlético de Madrid", "Atlético Madrid"],
+    ["Real Sociedad", "Real Sociedad de Fútbol"],
+    ["Espanyol", "RCD Espanyol de Barcelona"],
+]
+
 
 def _clean_name(value):
     """Normalize club names for safer matching."""
     value = unicodedata.normalize("NFKD", str(value))
-    value = "".join(c for c in value if not unicodedata.combining(c))
+    value = "".join(
+        c for c in value if not unicodedata.combining(c)
+    )
     value = value.lower().strip()
     value = re.sub(r"[^a-z0-9 ]", " ", value)
     value = re.sub(r"\s+", " ", value)
@@ -33,35 +67,102 @@ def _clean_name(value):
     removable = {
         "fc", "cf", "afc", "sc", "ac", "club"
     }
-    words = [w for w in value.split() if w not in removable]
+
+    words = [
+        word for word in value.split()
+        if word not in removable
+    ]
+
     return " ".join(words)
 
 
+def _alias_group_map():
+    """Create normalized alternative-name lookup."""
+    result = {}
+
+    for group in TEAM_ALIAS_GROUPS:
+        group_key = _clean_name(group[0])
+
+        for name in group:
+            result[_clean_name(name)] = group_key
+
+    return result
+
+
 def _resolve_team(name, known_names):
-    """Exact normalized match first; cautious fuzzy match second."""
+    """Resolve exact, alternative and cautious fuzzy club names."""
+
     target = _clean_name(name)
 
     normalized = {}
+
     for known in known_names:
-        normalized.setdefault(_clean_name(known), []).append(known)
+        normalized.setdefault(
+            _clean_name(known), []
+        ).append(known)
 
-    if target in normalized and len(normalized[target]) == 1:
-        return normalized[target][0], "Exact"
+    aliases = _alias_group_map()
+    target_key = aliases.get(target, target)
 
-    if target in normalized and len(normalized[target]) > 1:
+    # First: exact normalized match.
+    if target in normalized:
+        if len(normalized[target]) == 1:
+            return normalized[target][0], "Exact"
         return None, "Ambiguous"
 
+    # Second: known alternative club names.
+    alias_candidates = []
+
+    for key, originals in normalized.items():
+        known_key = aliases.get(key, key)
+
+        if known_key == target_key:
+            alias_candidates.extend(originals)
+
+    alias_candidates = list(set(alias_candidates))
+
+    if len(alias_candidates) == 1:
+        return alias_candidates[0], "Alias"
+
+    if len(alias_candidates) > 1:
+        return None, "Ambiguous"
+
+    # Third: cautious fuzzy matching.
+    target_variants = [
+        target,
+        target_key
+    ]
+
     candidates = []
+
     for key, originals in normalized.items():
         if len(originals) != 1:
             continue
-        score = SequenceMatcher(None, target, key).ratio()
+
+        known_key = aliases.get(key, key)
+
+        score = max(
+            SequenceMatcher(None, variant, known_key).ratio()
+            for variant in target_variants
+        )
+
         candidates.append((score, originals[0]))
 
     candidates.sort(reverse=True)
 
     if not candidates:
         return None, "Unknown"
+
+    best_score, best_name = candidates[0]
+    second_score = (
+        candidates[1][0] if len(candidates) > 1 else 0
+    )
+
+    if best_score >= 0.90 and best_score - second_score >= 0.05:
+        return best_name, "Fuzzy"
+
+    return None, "Unknown"
+
 
     best_score, best_name = candidates[0]
     second_score = candidates[1][0] if len(candidates) > 1 else 0
