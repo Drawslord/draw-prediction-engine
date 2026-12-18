@@ -32,7 +32,7 @@ TEAM_ALIAS_GROUPS = [
     ["Juventus", "Juventus FC"],
     ["Manchester United", "Manchester United FC"],
     ["Manchester City", "Manchester City FC"],
-    ["Newcastle United", "Newcastle United FC"],
+    ["Newcastle United", "Newcastle United FC", "Newcastle"],
     ["Tottenham", "Tottenham Hotspur", "Tottenham Hotspur FC"],
     ["West Brom", "West Bromwich Albion", "West Bromwich Albion FC"],
     ["Brighton", "Brighton & Hove Albion", "Brighton & Hove Albion FC"],
@@ -60,9 +60,10 @@ COMPETITION_ALIAS_GROUPS = [
     ["English League One", "League One"],
     ["Spanish La Liga", "Primera Division", "La Liga"],
     ["Spanish Segunda Division", "Segunda Division", "LaLiga 2"],
-    ["Germany Bundesliga", "Bundesliga"],
-    ["Italy Serie A", "Serie A"],
-    ["Netherlands Eredivisie", "Eredivisie"],
+    ["German Bundesliga", "Germany Bundesliga", "Bundesliga"],
+    ["Italian Serie A", "Italy Serie A", "Serie A"],
+    ["Dutch Eredivisie", "Netherlands Eredivisie", "Eredivisie"],
+    ["Scottish League", "Scottish Premiership", "Premiership"],
 ]
 
 
@@ -116,7 +117,6 @@ def _alias_group_map():
 
 def _resolve_team(name, known_names):
     """Resolve exact, alternative and cautious fuzzy club names."""
-
     target = _clean_name(name)
 
     normalized = {}
@@ -399,7 +399,6 @@ def predict_match(
     as_of=None
 ):
     """Predict a match using team-specific weighted goal rates."""
-
     h = _prepare_history(history, as_of)
 
     selected_history = h
@@ -550,7 +549,6 @@ def predict_match(
 
 def scan_fixtures(history, fixtures, min_draw=0.33):
     """Generate fixture predictions and flag data-quality problems."""
-
     f = fixtures.copy()
 
     required = {"HomeTeam", "AwayTeam"}
