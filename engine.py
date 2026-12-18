@@ -163,16 +163,6 @@ def _resolve_team(name, known_names):
 
     return None, "Unknown"
 
-
-    best_score, best_name = candidates[0]
-    second_score = candidates[1][0] if len(candidates) > 1 else 0
-
-    if best_score >= 0.93 and best_score - second_score >= 0.04:
-        return best_name, "Fuzzy"
-
-    return None, "Unknown"
-
-
 def normalize_result_columns(df):
     """Accept Football-Data.co.uk and normalized result columns."""
     d = df.copy()
