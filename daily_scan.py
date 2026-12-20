@@ -1,6 +1,8 @@
 
-"""Fetch upcoming fixtures from all competitions
+"""
+Fetch upcoming fixtures from all competitions
 available to the authenticated football-data.org account.
+Exclude fixtures whose kickoff time has already passed.
 """
 
 import os
@@ -21,8 +23,9 @@ if not TOKEN:
 # Scan today and the next seven days.
 DAYS_AHEAD = int(os.getenv("SCAN_DAYS", "7"))
 
-start = datetime.now(timezone.utc).date()
-end = start + timedelta(days=DAYS_AHEAD + 1)
+now = datetime.now(timezone.utc)
+start = now.date()
+end = start + timedelta(days=DAYS_AHEAD)
 
 url = "https://api.football-data.org/v4/matches"
 
@@ -46,7 +49,6 @@ try:
 except requests.exceptions.RequestException as error:
     raise SystemExit(f"Network error: {error}")
 
-# Show the actual API error if the request fails
 if response.status_code != 200:
     raise SystemExit(
         f"API returned {response.status_code}: {response.text}"
@@ -54,7 +56,7 @@ if response.status_code != 200:
 
 payload = response.json()
 
-# Collect upcoming fixtures
+# Collect scheduled fixtures
 rows = []
 
 for match in payload.get("matches", []):
@@ -85,8 +87,29 @@ columns = [
 
 fixtures = pd.DataFrame(rows, columns=columns)
 
+excluded_past = 0
+
 if not fixtures.empty:
     fixtures = fixtures.drop_duplicates()
+
+    fixtures["Date"] = pd.to_datetime(
+        fixtures["Date"],
+        utc=True,
+        errors="coerce"
+    )
+
+    # Remove invalid dates.
+    fixtures = fixtures.dropna(subset=["Date"])
+
+    # Exclude fixtures whose kickoff has already passed.
+    before_filter = len(fixtures)
+
+    fixtures = fixtures[
+        fixtures["Date"] > pd.Timestamp(now)
+    ].copy()
+
+    excluded_past = before_filter - len(fixtures)
+
     fixtures = fixtures.sort_values("Date")
 
 OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -94,5 +117,6 @@ OUT.parent.mkdir(parents=True, exist_ok=True)
 fixtures.to_csv(OUT, index=False)
 
 print(f"Fixtures retrieved: {len(fixtures)}")
+print(f"Past fixtures excluded: {excluded_past}")
 print(f"Scan period: {start} to {end}")
 print(f"Saved to: {OUT}")
