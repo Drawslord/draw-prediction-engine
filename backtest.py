@@ -7,7 +7,7 @@ import pandas as pd
 from engine import normalize_result_columns, predict_match
 
 
-ROOT = Path(__file__).parent
+ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 
 HISTORY_FILE = DATA_DIR / "historical_results.csv"
@@ -17,6 +17,10 @@ SUMMARY_REPORT = DATA_DIR / "backtest_summary.csv"
 TRAINING_SHARE = 0.80
 MIN_HISTORY = 60
 DRAW_THRESHOLD = 0.30
+
+EXPECTED_LATEST_DATE = pd.Timestamp(
+    "2026-05-31", tz="UTC"
+)
 
 
 def evaluate_group(group, full_history, competition):
@@ -49,7 +53,6 @@ def evaluate_group(group, full_history, competition):
     for _, match in test_matches.iterrows():
         match_date = match["Date"]
 
-        # Only use matches played strictly before this fixture.
         training_history = full_history[
             full_history["Date"] < match_date
         ].copy()
@@ -107,9 +110,7 @@ def evaluate_group(group, full_history, competition):
 def calculate_summary(results):
     rows = []
 
-    for competition, group in results.groupby(
-        "Competition"
-    ):
+    for competition, group in results.groupby("Competition"):
         actual = group["ActualDraw"].astype(float)
 
         probability = (
@@ -154,16 +155,81 @@ def calculate_summary(results):
     return pd.DataFrame(rows)
 
 
+# --------------------------------------------------
+# DIAGNOSTIC CHECK 1: EXACT FILE BEING READ
+# --------------------------------------------------
+
+print("================================")
+print("BACKTEST FILE DIAGNOSTICS")
+print("================================")
+
+print(f"SCRIPT LOCATION: {Path(__file__).resolve()}")
+print(f"DATABASE LOCATION: {HISTORY_FILE.resolve()}")
+
 if not HISTORY_FILE.exists():
     raise SystemExit(
         "Historical database not found: "
         "run prepare_history.py first."
     )
 
+print(f"DATABASE SIZE: {HISTORY_FILE.stat().st_size} bytes")
 
-history = normalize_result_columns(
-    pd.read_csv(HISTORY_FILE, low_memory=False)
+
+# --------------------------------------------------
+# DIAGNOSTIC CHECK 2: RAW CSV BEFORE NORMALIZATION
+# --------------------------------------------------
+
+raw_history = pd.read_csv(
+    HISTORY_FILE,
+    low_memory=False
 )
+
+print("--------------------------------")
+print("RAW CSV CHECK")
+print(f"RAW ROW COUNT: {len(raw_history)}")
+print(f"RAW COLUMNS: {list(raw_history.columns)}")
+
+if "Date" not in raw_history.columns:
+    raise SystemExit(
+        "STOP: The raw CSV does not contain a Date column."
+    )
+
+raw_dates = pd.to_datetime(
+    raw_history["Date"],
+    errors="coerce",
+    utc=True
+)
+
+valid_raw_dates = raw_dates.dropna()
+
+if valid_raw_dates.empty:
+    raise SystemExit(
+        "STOP: No valid dates found in the raw CSV."
+    )
+
+print(f"RAW EARLIEST DATE: {valid_raw_dates.min()}")
+print(f"RAW LATEST DATE: {valid_raw_dates.max()}")
+
+print("--------------------------------")
+
+
+# --------------------------------------------------
+# DIAGNOSTIC CHECK 3: DATE LIMIT BEFORE NORMALIZATION
+# --------------------------------------------------
+
+if valid_raw_dates.max() > EXPECTED_LATEST_DATE:
+    raise SystemExit(
+        "STOP: RAW CSV CONTAINS DATES AFTER "
+        "31 MAY 2026. The file being read is not "
+        "the expected historical database."
+    )
+
+
+# --------------------------------------------------
+# NORMALIZE HISTORICAL DATABASE
+# --------------------------------------------------
+
+history = normalize_result_columns(raw_history)
 
 if "Competition" not in history.columns:
     raise SystemExit(
@@ -192,17 +258,40 @@ history = history.dropna(
     subset=["FTHG", "FTAG"]
 ).copy()
 
-history = history.sort_values("Date").reset_index(drop=True)
+history = history.sort_values(
+    "Date"
+).reset_index(drop=True)
 
 if history.empty:
-    raise SystemExit("Historical database contains no valid matches.")
+    raise SystemExit(
+        "Historical database contains no valid matches."
+    )
+
+
+# --------------------------------------------------
+# DIAGNOSTIC CHECK 4: AFTER NORMALIZATION
+# --------------------------------------------------
+
+print("NORMALIZED DATABASE CHECK")
+print(f"NORMALIZED ROW COUNT: {len(history)}")
+print(f"NORMALIZED EARLIEST DATE: {history['Date'].min()}")
+print(f"NORMALIZED LATEST DATE: {history['Date'].max()}")
+
+if history["Date"].max() > EXPECTED_LATEST_DATE:
+    raise SystemExit(
+        "STOP: NORMALIZED DATABASE CONTAINS "
+        "DATES AFTER 31 MAY 2026."
+    )
 
 print("--------------------------------")
-print("HISTORICAL DATABASE CHECK")
-print(f"TOTAL MATCHES: {len(history)}")
-print(f"EARLIEST DATE: {history['Date'].min().date()}")
-print(f"LATEST DATE: {history['Date'].max().date()}")
+print("DATABASE CHECK PASSED")
+print("PROCEEDING WITH CHRONOLOGICAL BACKTEST")
 print("--------------------------------")
+
+
+# --------------------------------------------------
+# RUN BACKTEST
+# --------------------------------------------------
 
 all_predictions = []
 total_skipped = 0
