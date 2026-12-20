@@ -30,7 +30,6 @@ MIN_COMPETITION_MATCHES = 60
 
 DIXON_COLES_RHO = -0.08
 
-# Blend between venue-specific performance and recent form.
 VENUE_WEIGHT = 0.65
 RECENT_WEIGHT = 0.35
 
@@ -210,6 +209,54 @@ def _resolve_team(name, known_names):
 
 
 # ============================================================
+# HISTORICAL DATE PARSING
+# ============================================================
+
+def _parse_historical_dates(values):
+    """
+    Parse ISO dates explicitly to prevent day/month swapping.
+
+    ISO examples:
+        2025-08-09
+        2025-08-09 00:00:00
+        2025-08-09T00:00:00+00:00
+
+    Non-ISO dates retain day-first parsing.
+    """
+
+    date_values = values.astype("string").str.strip()
+
+    iso_mask = date_values.str.match(
+        r"^\d{4}-\d{2}-\d{2}(?:$|[T ])",
+        na=False
+    )
+
+    parsed_dates = pd.Series(
+        pd.NaT,
+        index=values.index,
+        dtype="datetime64[ns, UTC]"
+    )
+
+    if iso_mask.any():
+        parsed_dates.loc[iso_mask] = pd.to_datetime(
+            date_values.loc[iso_mask],
+            format="ISO8601",
+            errors="coerce",
+            utc=True
+        )
+
+    if (~iso_mask).any():
+        parsed_dates.loc[~iso_mask] = pd.to_datetime(
+            date_values.loc[~iso_mask],
+            dayfirst=True,
+            errors="coerce",
+            utc=True
+        )
+
+    return parsed_dates
+
+
+# ============================================================
 # HISTORICAL DATA NORMALISATION
 # ============================================================
 
@@ -250,12 +297,8 @@ def normalize_result_columns(df):
     if "Competition" not in d.columns:
         d["Competition"] = "Unknown"
 
-    d["Date"] = pd.to_datetime(
-        d["Date"],
-        dayfirst=True,
-        errors="coerce",
-        utc=True
-    )
+    # FIX: Explicitly parse ISO dates before other date formats.
+    d["Date"] = _parse_historical_dates(d["Date"])
 
     d["FTHG"] = pd.to_numeric(
         d["FTHG"], errors="coerce"
@@ -364,7 +407,6 @@ def _prepare_history(history, as_of=None):
                 f"Invalid fixture date supplied: {as_of}"
             )
 
-        # Strictly exclude matches on or after fixture date.
         h = h[h["Date"] < cutoff]
 
     if h.empty:
@@ -428,7 +470,6 @@ def _build_profiles(history, as_of=None):
         home = h[h["HomeTeam"] == team].copy()
         away = h[h["AwayTeam"] == team].copy()
 
-        # Venue-specific performance.
         home_attack = _weighted_average(
             home["FTHG"],
             home["_weight"],
@@ -457,7 +498,6 @@ def _build_profiles(history, as_of=None):
             PRIOR_MATCHES
         )
 
-        # Recent form across both home and away matches.
         team_matches = pd.concat(
             [
                 home.assign(
@@ -630,7 +670,6 @@ def predict_match(
     selected_history = h
     competition_used = "All available competitions"
 
-    # Keep competitions separate whenever a competition is supplied.
     if (
         competition is not None
         and str(competition).strip()
@@ -711,11 +750,6 @@ def predict_match(
     hr = profiles[matched_home]
     ar = profiles[matched_away]
 
-    # --------------------------------------------------------
-    # Home expected goals:
-    # venue performance + recent attacking/defensive form.
-    # --------------------------------------------------------
-
     home_attack_factor = (
         max(0.05, hr["home_attack"] / league_home)
         ** VENUE_WEIGHT
@@ -741,10 +775,6 @@ def predict_match(
         * home_attack_factor
         * away_defence_factor
     )
-
-    # --------------------------------------------------------
-    # Away expected goals.
-    # --------------------------------------------------------
 
     away_attack_factor = (
         max(0.05, ar["away_attack"] / league_away)
@@ -798,7 +828,6 @@ def predict_match(
         np.triu(matrix, 1).sum()
     )
 
-    # Check that probabilities add to 100%.
     probability_total = p_home + p_draw + p_away
 
     if probability_total <= 0:
@@ -888,7 +917,6 @@ def scan_fixtures(
             row, "Competition", None
         )
 
-        # Do not make dated fixture predictions without a valid date.
         fixture_date = pd.to_datetime(
             date,
             utc=True,
