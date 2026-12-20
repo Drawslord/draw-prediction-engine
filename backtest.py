@@ -188,6 +188,8 @@ print("--------------------------------")
 print("RAW CSV CHECK")
 print(f"RAW ROW COUNT: {len(raw_history)}")
 print(f"RAW COLUMNS: {list(raw_history.columns)}")
+print("FIRST 12 RAW DATES:", raw_history["Date"].head(12).tolist())
+print("LAST 12 RAW DATES:", raw_history["Date"].tail(12).tolist())
 
 if "Date" not in raw_history.columns:
     raise SystemExit(
