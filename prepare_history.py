@@ -171,6 +171,6 @@ teams = sorted(
 
 for team in teams:
     if "nottingham" in team.lower() or "forest" in team.lower():
-    print(team)
+        print(team)
 
-print("--- END CHECK ---")
+print("--- END CHECK ---") 
