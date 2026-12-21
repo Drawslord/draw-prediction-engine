@@ -170,7 +170,7 @@ teams = sorted(
 )
 
 for team in teams:
-    if "man" in team.lower() or "united" in team.lower():
-        print(team)
+    if "nottingham" in team.lower() or "forest" in team.lower():
+    print(team)
 
 print("--- END CHECK ---")
