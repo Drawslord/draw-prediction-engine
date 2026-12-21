@@ -132,25 +132,42 @@ def _alias_group_map():
     return result
 
 
+
 def _resolve_team(name, known_names):
     target = _clean_name(name)
+
+    if not target or target in {"nan", "none"}:
+        return None, "Unknown"
+
+    # Remove duplicate names while preserving a stable order.
+    known_names = sorted({
+        str(team).strip()
+        for team in known_names
+        if str(team).strip()
+        and str(team).strip().lower() not in {"nan", "none"}
+    })
 
     normalized = {}
 
     for known in known_names:
-        normalized.setdefault(
-            _clean_name(known), []
-        ).append(known)
+        key = _clean_name(known)
+
+        if key:
+            normalized.setdefault(key, []).append(known)
 
     aliases = _alias_group_map()
     target_key = aliases.get(target, target)
 
+    # Exact match.
     if target in normalized:
-        if len(normalized[target]) == 1:
-            return normalized[target][0], "Exact"
+        candidates = sorted(set(normalized[target]))
+
+        if len(candidates) == 1:
+            return candidates[0], "Exact"
 
         return None, "Ambiguous"
 
+    # Explicit alias match.
     alias_candidates = []
 
     for key, originals in normalized.items():
@@ -159,7 +176,7 @@ def _resolve_team(name, known_names):
         if known_key == target_key:
             alias_candidates.extend(originals)
 
-    alias_candidates = list(set(alias_candidates))
+    alias_candidates = sorted(set(alias_candidates))
 
     if len(alias_candidates) == 1:
         return alias_candidates[0], "Alias"
@@ -167,21 +184,26 @@ def _resolve_team(name, known_names):
     if len(alias_candidates) > 1:
         return None, "Ambiguous"
 
+    # Conservative fuzzy matching.
     candidates = []
 
     for key, originals in normalized.items():
+        known_key = aliases.get(key, key)
+
         if len(originals) != 1:
             continue
 
-        known_key = aliases.get(key, key)
-
         score = SequenceMatcher(
-            None, target_key, known_key
+            None,
+            target_key,
+            known_key
         ).ratio()
 
         candidates.append((score, originals[0]))
 
-    candidates.sort(reverse=True)
+    candidates.sort(
+        key=lambda item: (-item[0], item[1])
+    )
 
     if not candidates:
         return None, "Unknown"
@@ -189,7 +211,9 @@ def _resolve_team(name, known_names):
     best_score, best_name = candidates[0]
 
     second_score = (
-        candidates[1][0] if len(candidates) > 1 else 0
+        candidates[1][0]
+        if len(candidates) > 1
+        else 0
     )
 
     if (
@@ -199,7 +223,6 @@ def _resolve_team(name, known_names):
         return best_name, "Fuzzy"
 
     return None, "Unknown"
-
 
 # ============================================================
 # DATE PARSING
@@ -649,19 +672,19 @@ def _unavailable_prediction(
 # CROSS-COMPETITION TEAM PROFILE
 # ============================================================
 
+
 def _cross_competition_profile(
     history,
     requested_team,
     target_home_average,
     target_away_average,
-    target_team_average
+    target_team_average,
+    target_competition=None
 ):
     """
-    Find a team's latest usable profile in another competition.
-
-    The team's scoring and conceding strengths are converted
-    into relative strengths before being applied to the
-    target competition's scoring averages.
+    Find a team's most recent usable profile in a different
+    competition and convert its strengths to the target
+    competition's scoring averages.
     """
 
     all_names = sorted(
@@ -686,42 +709,46 @@ def _cross_competition_profile(
     if team_rows.empty:
         return None, "Unknown"
 
-    team_rows = team_rows.sort_values("Date")
+    # Exclude the target competition from fallback candidates.
+    if target_competition is not None:
+        team_rows = team_rows[
+            team_rows["Competition"].apply(_competition_key)
+            != target_competition
+        ].copy()
 
-    # Prefer the most recent competition with at least
-    # MIN_TEAM_MATCHES for this team.
-    competition_counts = (
-        team_rows.groupby("Competition")
-        .size()
-        .sort_values(ascending=False)
-    )
-
-    latest_by_competition = (
-        team_rows.groupby("Competition")["Date"].max()
-    )
+    if team_rows.empty:
+        return None, "No alternative competition history"
 
     candidates = []
 
-    for comp, count in competition_counts.items():
-        if count < MIN_TEAM_MATCHES:
+    for comp, comp_rows in team_rows.groupby("Competition"):
+        if len(comp_rows) < MIN_TEAM_MATCHES:
             continue
 
-        candidates.append(
-            (latest_by_competition.loc[comp], comp)
-        )
+        candidates.append((
+            comp_rows["Date"].max(),
+            comp,
+            len(comp_rows)
+        ))
 
     if not candidates:
         return None, "Insufficient cross-competition history"
 
-    candidates.sort(reverse=True)
+    # Prefer the most recent competition; use match count
+    # as a tie-breaker.
+    candidates.sort(
+        key=lambda item: (item[0], item[2], item[1]),
+        reverse=True
+    )
+
     source_competition = candidates[0][1]
 
     source_history = history[
         history["Competition"] == source_competition
     ].copy()
 
-    if len(source_history) < MIN_TEAM_MATCHES:
-        return None, "Insufficient cross-competition history"
+    if len(source_history) < MIN_COMPETITION_MATCHES:
+        return None, "Insufficient source competition history"
 
     (
         source_profiles,
@@ -736,8 +763,9 @@ def _cross_competition_profile(
 
     profile = source_profiles[resolved]
 
-    # Convert the team's source-league figures into
-    # relative strengths, then apply target-league averages.
+    if profile["total_matches"] < MIN_TEAM_MATCHES:
+        return None, "Insufficient cross-competition history"
+
     converted = {
         "home_attack": (
             profile["home_attack"]
@@ -777,9 +805,11 @@ def _cross_competition_profile(
     return converted, f"Cross-competition {match_type}"
 
 
+
 # ============================================================
 # MATCH PREDICTION
 # ============================================================
+
 
 def predict_match(
     history,
@@ -850,9 +880,10 @@ def predict_match(
         else None
     )
 
-    # Use another competition only when a team cannot
-    # be resolved in the requested competition.
+    # Use another competition only when a team is not
+    # available in the requested competition.
     if target_competition is not None:
+
         if home_profile is None:
             home_profile, home_match_type = (
                 _cross_competition_profile(
@@ -860,7 +891,8 @@ def predict_match(
                     home,
                     league_home,
                     league_away,
-                    league_average_team
+                    league_average_team,
+                    target_competition
                 )
             )
 
@@ -871,7 +903,8 @@ def predict_match(
                     away,
                     league_home,
                     league_away,
-                    league_average_team
+                    league_average_team,
+                    target_competition
                 )
             )
 
@@ -995,10 +1028,7 @@ def predict_match(
 
     for goals in range(max_goals + 1):
         probability = float(matrix[goals, goals])
-
-        draw_scores.append(
-            (goals, goals, probability)
-        )
+        draw_scores.append((goals, goals, probability))
 
     draw_scores.sort(
         key=lambda item: item[2],
