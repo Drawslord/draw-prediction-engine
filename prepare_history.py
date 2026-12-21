@@ -162,3 +162,15 @@ if missing_files or failed_files:
     print("WARNING: DATABASE IS INCOMPLETE.")
 else:
     print("SUCCESS: ALL NINE SOURCE FILES PROCESSED.")
+    print("\n--- MANCHESTER UNITED CHECK ---")
+
+teams = sorted(
+    set(history["HomeTeam"].dropna().astype(str)) |
+    set(history["AwayTeam"].dropna().astype(str))
+)
+
+for team in teams:
+    if "man" in team.lower() or "united" in team.lower():
+        print(team)
+
+print("--- END CHECK ---")
