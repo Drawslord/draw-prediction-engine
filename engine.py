@@ -51,7 +51,7 @@ TEAM_ALIAS_GROUPS = [
     ["Napoli", "SSC Napoli"],
     ["Juventus", "Juventus FC"],
     ["Manchester United", "Manchester United FC"],
-    ["Manchester City", "Manchester City FC"],
+["Manchester City", "Manchester City FC", "Man City"],
     ["Newcastle United", "Newcastle United FC", "Newcastle"],
     ["Tottenham", "Tottenham Hotspur", "Tottenham Hotspur FC"],
     ["West Brom", "West Bromwich Albion", "West Bromwich Albion FC"],
