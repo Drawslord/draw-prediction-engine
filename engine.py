@@ -56,7 +56,7 @@ TEAM_ALIAS_GROUPS = [
     ["Tottenham", "Tottenham Hotspur", "Tottenham Hotspur FC"],
     ["West Brom", "West Bromwich Albion", "West Bromwich Albion FC"],
     ["Brighton", "Brighton & Hove Albion", "Brighton & Hove Albion FC"],
-    ["Nottingham Forest", "Nottingham Forest FC"],
+    ["Nottingham Forest", "Nottingham Forest FC", "Nott'm Forest"],
     ["Wolves", "Wolverhampton Wanderers", "Wolverhampton Wanderers FC"],
     ["Leeds", "Leeds United", "Leeds United FC"],
     ["Bournemouth", "AFC Bournemouth"],
